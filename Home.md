@@ -9,7 +9,7 @@ We are well enroute to building an open-source decentralized sequencer network f
 - 🔮 **Phase 4: DA/Storage Integration** - Q2 2025
 
 # 🚀 Quick Links
-- [See Phase 1 Complete Implementation](./Phase-1)
+- [See Phase 1 Complete Implementation](./Phase-1:-P2P-Network-Foundation)
 - [Current Work - Phase 2](./Phase-2)
 - [How to Contribute](./Contributing)
 - [Join Discussions](https://github.com/powerloom/decentralized-sequencer/discussions)
