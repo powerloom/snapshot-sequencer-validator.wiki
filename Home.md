@@ -1,1 +1,17 @@
 Welcome to the snapshot-sequencer-validator wiki!
+
+We are well enroute to building an open-source decentralized sequencer network for the Powerloom data markets. This wiki is a living document that will be updated as we progress through the phases of the project.
+
+# 🎯 Current Status
+- ✅ **Phase 1: P2P Network** - COMPLETE (August 2025)
+- 🚧 **Phase 2: Sequencer Implementation** - IN PROGRESS
+- 📅 **Phase 3: Production Deployment** - Q1 2025
+- 🔮 **Phase 4: DA/Storage Integration** - Q2 2025
+
+# 🚀 Quick Links
+- [See Phase 1 Complete Implementation](./Phase-1)
+- [Current Work - Phase 2](./Phase-2)
+- [How to Contribute](./Contributing)
+- [Join Discussions](https://github.com/powerloom/decentralized-sequencer/discussions)
+
+
