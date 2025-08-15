@@ -10,8 +10,8 @@ We are well enroute to building an open-source decentralized sequencer network f
 
 # 🚀 Quick Links
 - [See Phase 1 Complete Implementation](./Phase-1:-P2P-Network-Foundation)
-- [Current Work - Phase 2](./Phase-2)
+- [Current Work - Phase 2](./Phase-2:-Sequencer-Implementation(WIP))
 - [How to Contribute](./Contributing)
-- [Join Discussions](https://github.com/powerloom/decentralized-sequencer/discussions)
+- [Join Discussions](https://github.com/powerloom/snapshot-sequencer-validator/discussions)
 
 
