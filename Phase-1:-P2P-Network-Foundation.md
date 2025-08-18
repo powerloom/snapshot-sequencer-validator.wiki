@@ -323,7 +323,11 @@ LIST_PEERS=true
 
 # Appendix C: Repository Links
 
-- [Bootstrap Node](https://github.com/powerloom/submissions-bootstrap-node)
-- [P2P Debugger](https://github.com/powerloom/libp2p-gossipsub-topic-debugger)
-- [Collector Integration](https://github.com/powerloom/snapshotter-lite-v2)
-- [Listener Service](https://github.com/powerloom/libp2p-submission-sequencer-listener)
+## Open Source Components
+- [Bootstrap Node](https://github.com/PowerLoom/submissions-bootstrap-node) - Main branch, production ready
+- [P2P Debugger](https://github.com/PowerLoom/libp2p-gossipsub-topic-debugger) - Main branch, production ready
+
+## Feature Branches in Development
+- [Submission Listener](https://github.com/PowerLoom/libp2p-submission-sequencer-listener/tree/feat/decentralized-sequencer) - `feat/decentralized-sequencer` branch
+- [Lite Node](https://github.com/PowerLoom/snapshotter-lite-v2/tree/feat/p2p-broadcast) - `feat/p2p-broadcast` branch  
+- [Local Collector](https://github.com/PowerLoom/snapshotter-lite-local-collector/tree/feat/gossipsub-integration) - `feat/gossipsub-integration` branch
