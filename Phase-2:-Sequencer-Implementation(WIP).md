@@ -193,17 +193,85 @@ go run cmd/dequeuer/main.go
 - [ ] Real-time metrics dashboard
 - [ ] Automated performance regression tests
 
+# Open Source Components & Repositories
+
+## Newly Open-Sourced Components (Phase 1 & 2)
+
+### Core Infrastructure
+| Component | Repository | Branch | Status | Description |
+|-----------|------------|--------|--------|-------------|
+| **Bootstrap Node** | [submissions-bootstrap-node](https://github.com/PowerLoom/submissions-bootstrap-node) | `main` | ✅ Production | DHT server for peer discovery |
+| **P2P Debugger** | [libp2p-gossipsub-topic-debugger](https://github.com/PowerLoom/libp2p-gossipsub-topic-debugger) | `main` | ✅ Production | Network testing and debugging tool |
+
+### Active Development Branches
+| Component | Repository | Branch | PR/Commit | Description |
+|-----------|------------|--------|-----------|-------------|
+| **Submission Listener** | [libp2p-submission-sequencer-listener](https://github.com/PowerLoom/libp2p-submission-sequencer-listener) | `feat/decentralized-sequencer` | [View Branch](https://github.com/PowerLoom/libp2p-submission-sequencer-listener/tree/feat/decentralized-sequencer) | P2P message reception and queueing |
+| **Lite Node** | [snapshotter-lite-v2](https://github.com/PowerLoom/snapshotter-lite-v2) | `feat/p2p-broadcast` | [View Branch](https://github.com/PowerLoom/snapshotter-lite-v2/tree/feat/p2p-broadcast) | Lightweight snapshotter with P2P |
+| **Local Collector** | [snapshotter-lite-local-collector](https://github.com/PowerLoom/snapshotter-lite-local-collector) | `feat/gossipsub-integration` | [View Branch](https://github.com/PowerLoom/snapshotter-lite-local-collector/tree/feat/gossipsub-integration) | P2P message broadcasting |
+
+### Component Integration Status
+```mermaid
+graph LR
+    A[Bootstrap Node<br/>✅ Open Source] --> B[P2P Network]
+    C[Local Collector<br/>🚧 Feature Branch] --> B
+    B --> D[Submission Listener<br/>🚧 Feature Branch]
+    D --> E[Redis Queue]
+    E --> F[Dequeuer<br/>📝 In Development]
+    G[P2P Debugger<br/>✅ Open Source] -.-> B
+```
+
+## Repository Structure for Contributors
+
+### Setting Up Development Environment
+```bash
+# Clone all necessary repositories
+mkdir powerloom-sequencer && cd powerloom-sequencer
+
+# Core components (open source)
+git clone https://github.com/PowerLoom/submissions-bootstrap-node
+git clone https://github.com/PowerLoom/libp2p-gossipsub-topic-debugger
+
+# Development branches
+git clone -b feat/decentralized-sequencer https://github.com/PowerLoom/libp2p-submission-sequencer-listener
+git clone -b feat/p2p-broadcast https://github.com/PowerLoom/snapshotter-lite-v2
+git clone -b feat/gossipsub-integration https://github.com/PowerLoom/snapshotter-lite-local-collector
+```
+
+### Key Commits & Changes
+
+#### Bootstrap Node
+- Initial release: [v1.0.0](https://github.com/PowerLoom/submissions-bootstrap-node/releases/tag/v1.0.0)
+- DHT server mode configuration
+- Persistent peer store implementation
+
+#### P2P Debugger
+- Three operational modes (PUBLISHER, LISTENER, DISCOVERY)
+- Self-filtering for own messages
+- Real-time peer mesh monitoring
+
+#### Submission Listener (feat/decentralized-sequencer)
+- Dual topic subscription implementation
+- Rendezvous point advertising
+- Redis queue integration without validation
+
+#### Local Collector (feat/gossipsub-integration)
+- Flood publishing enabled
+- DHT client mode for discovery
+- Individual submission broadcasting (no batching)
+
 # Resources
 
 ## Documentation
-- [Phase 1 Complete](./Phase-1:-P2P-Network-Foundation) - P2P foundation
+- [Phase 1 Complete](./PHASE_1_COMPLETE_DOCUMENTATION.md) - P2P foundation
 - [Architecture Overview](./MASTER_PLAN.md) - System design
 - [Technical Reference](./TECHNICAL_REFERENCE.md) - Implementation details
 
 ## Code Examples
+- [Bootstrap Node Setup](https://github.com/PowerLoom/submissions-bootstrap-node/tree/main/examples)
+- [P2P Debugger Usage](https://github.com/PowerLoom/libp2p-gossipsub-topic-debugger/tree/main/examples)
 - [Worker Pool Pattern](../examples/worker-pool)
 - [Consensus Voting](../examples/consensus)
-- [IPFS Integration](../examples/ipfs)
 
 ## External References
 - [Redis Concurrency Patterns](https://redis.io/docs/manual/patterns/)
@@ -224,7 +292,9 @@ go run cmd/dequeuer/main.go
 # Questions?
 
 Join the discussion:
-- GitHub Discussions
+- GitHub Discussions → "Phase 2 Development" category
+- Specific component questions → Tag component owner
+- Architecture decisions → "Ideas & Proposals" category
 
 ---
 
