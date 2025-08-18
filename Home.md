@@ -9,9 +9,9 @@ We are well enroute to building an open-source decentralized sequencer network f
 - 🔮 **Phase 4: DA/Storage Integration** 
 
 # 🚀 Quick Links
+- [Overview and Technical Reference](Technical-Reference)
 - [See Phase 1 Complete Implementation](./Phase-1:-P2P-Network-Foundation)
 - [Current Work - Phase 2](./Phase-2:-Sequencer-Implementation(WIP))
 - [How to Contribute](./Contributing)
-- [Join Discussions](https://github.com/powerloom/snapshot-sequencer-validator/discussions)
 
 
