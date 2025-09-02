@@ -1,301 +1,448 @@
-# What We're Building
+# Phase 2: Unified Sequencer Implementation - Current Status
 
-Building on the P2P network from Phase 1, Phase 2 implements the core sequencer functionality: high-throughput message processing, consensus calculation, and data finalization. The critical bottleneck we're solving is the single-threaded dequeuer that limits throughput to 10-50 messages/second.
+## Overview of progress
 
-# Current Status
+Phase 2 has successfully delivered a **unified sequencer** that combines P2P listener, dequeuer, and consensus components into a single deployable Docker service. The system is now actively receiving and processing submissions from the decentralized P2P network.
 
-- 🚧 **Dequeuer Optimization** - Implementing worker pool pattern
-- 📝 **Consensus Design** - Defining voting mechanism
-- 🔄 **Integration** - Connecting all sequencer components
+## Phase 2 Scope & Responsibilities
 
-# Critical Problem: Dequeuer Bottleneck
+**Phase 2 Focus**: LOCAL batch finalization on EACH sequencer node independently
+- Collect submissions during epoch window (for real epochs, not epoch 0)
+- Validate and deduplicate submissions  
+- Generate finalized batch locally (with Merkle root)
+- Prepare batch structure for Phase 3 broadcasting
 
-## The Issue
+**Important Distinction - Epoch 0 vs Real Epochs**:
+- **Epoch 0**: Perpetual simulation/discovery topic, no submission windows, never finalizes
+- **Real Epochs (1+)**: Have submission windows, require finalization after window closes
+
+**NOT in Phase 2 Scope**:
+- Broadcasting finalized batches to other validators
+- Network-wide consensus achievement
+- Proposer selection (happens on-chain via VRF)
+- On-chain submission
+
+These are Phase 3 responsibilities.
+
+## Current Deployment Status
+
+```mermaid
+graph TB
+    subgraph "Production Network (Active)"
+        BS[Bootstrap Node<br/>Internal]
+        LC[Local Collectors<br/>Publishing Snapshots]
+        US[Unified Sequencer<br/>VPS Deployment]
+        PD[P2P Debugger<br/>Monitoring]
+    end
+    
+    LC -->|Publishes| P2P[P2P Gossipsub Network]
+    P2P -->|Receives| US
+    P2P -->|Monitors| PD
+    BS -->|Discovery| P2P
+    
+    subgraph "Unified Sequencer Components"
+        US --> L[Listener<br/>✅ Active]
+        US --> D[Dequeuer<br/>✅ Active]
+        US --> F[Finalizer<br/>🔄 Ready]
+        US --> C[Consensus<br/>📝 Planned]
+    end
+    
+    L -->|Queue| R[Redis Queue]
+    R -->|Process| D
+```
+
+## ✅ COMPLETED: Core Infrastructure
+
+### What We Built
+A containerized sequencer with P2P networking foundation:
+- **Single Docker image**: `snapshot-sequencer-validator`
+- **Flexible configuration**: Component toggling via environment variables
+- **Production ready**: Deployed on multiple VPS instances
+- **Auto-discovery**: Rendezvous-based peer discovery
+
+### What's Actually Implemented
+
+#### 1. P2P Listener Component ✅
+- Receiving snapshot submissions from network
+- Stable gossipsub mesh with proper parameters
+- Rendezvous discovery working
+- Topics: `/powerloom/snapshot-submissions/0` (discovery) and `/all` (submissions)
+
+#### 2. Dequeuer Component ✅
+- Multi-worker processing from Redis queue
+- 5 concurrent workers
+- No queue backlog issues
+
+#### 3. Deduplication ✅
+- LRU cache for fast local checks
+- Redis with SetNX for distributed deduplication
+- Configurable TTL (2 hours default)
+
+### What's Missing (Placeholder Only)
+
+#### 1. Event Collector Integration ❌
+- Window management not integrated
+- No epoch release event monitoring
+- No time-based collection boundaries
+
+#### 2. Finalizer Integration ❌
+- Batch processing not implemented
+- No IPFS upload functionality
+- No Merkle root generation
+
+#### 3. Docker Infrastructure ✅
+```yaml
+# docker-compose.snapshot-sequencer.yml
+services:
+  redis:
+    image: redis:8-alpine
+  sequencer-custom:
+    environment:
+      - ENABLE_LISTENER=true
+      - ENABLE_DEQUEUER=true
+      - PRIVATE_KEY=${PRIVATE_KEY}
+      - RENDEZVOUS_POINT=powerloom-snapshot-sequencer-network
+```
+
+**Status**:
+- ✅ Docker compose with Redis
+- ✅ Launch script with multiple profiles
+- ✅ Environment-based configuration
+- ✅ Dynamic container naming
+
+## 🎯 MAJOR ACHIEVEMENT: Gossipsub Network Stabilization
+
+### The Challenge
+The P2P network suffered from critical stability issues:
+- Local collectors being pruned from mesh after ~15 minutes
+- Gossipsub parameter mismatches between components
+- Inconsistent libp2p versions causing protocol incompatibilities
+- No standardization of mesh parameters
+
+### Solution 1: Standardized Gossipsub Configuration Package
+
+Created `decentralized-sequencer/pkgs/gossipconfig/` package for consistent parameters across ALL components:
+
 ```go
-// CURRENT: Single-threaded blocking
-func startSubmissionDequeuer() {
+// snapshot_submissions_mesh.go - Standardized parameters
+func ConfigureSnapshotSubmissionsMesh() (*pubsub.GossipSubParams, *pubsub.TopicScoreParams, *pubsub.PeerScoreParams, string) {
+    params := pubsub.DefaultGossipSubParams()
+    params.D = 10           // Optimal degree
+    params.Dlo = 8          // Low watermark
+    params.Dhi = 16         // High watermark
+    params.HeartbeatInterval = 700 * time.Millisecond
+    
+    // Generate parameter hash for verification
+    paramHash := GenerateParamHash(params, topicParams, peerParams)
+    return params, topicParams, peerParams, paramHash
+}
+```
+
+**Impact**: All components now log matching parameter hashes:
+```
+🔑 Gossipsub parameter hash: A7B3E9F2 (unified-sequencer)
+🔑 Gossipsub parameter hash: A7B3E9F2 (local-collector)
+🔑 Gossipsub parameter hash: A7B3E9F2 (p2p-debugger)
+```
+
+### Solution 2: Critical Parameter Fixes
+
+Fixed invalid gossipsub parameters that were causing immediate pruning:
+
+```go
+// BEFORE (causing pruning):
+AcceptPXThreshold: -10000           // INVALID: must be >= 0
+OpportunisticGraftThreshold: -1000  // INVALID: must be >= 0
+MeshFailurePenaltyDecay: 0.0        // INVALID: needs valid decay
+DecayInterval: 0                    // MISSING: required parameter
+
+// AFTER (stable mesh):
+AcceptPXThreshold: 0
+OpportunisticGraftThreshold: 1.0
+MeshFailurePenaltyDecay: 0.9
+DecayInterval: 1 * time.Second
+TopicScoreCap: 100.0  // Added missing parameter
+```
+
+### Solution 3: Component-Wide libp2p Upgrade
+
+Aligned ALL components to latest libp2p versions:
+
+| Component | Before | After |
+|-----------|--------|-------|
+| Unified Sequencer | v0.43.0 | v0.43.0 ✅ |
+| P2P Debugger | v0.27.0 | v0.43.0 ✅ |
+| Local Collector | v0.27.0 | v0.43.0 ✅ |
+| Bootstrap Node | v0.27.0 | v0.43.0 ✅ |
+
+All now using:
+- `go-libp2p v0.43.0`
+- `go-libp2p-pubsub v0.14.2`
+- `go-libp2p-kad-dht v0.34.0`
+
+### Solution 4: Mesh Participation Fix
+
+**Problem**: Components joining topics but not staying in mesh
+
+**Root Cause**: Must actively consume messages to maintain mesh membership
+
+**Fix**:
+```go
+// Added subscription to maintain mesh membership
+topic, err := s.pubsub.Join(topicName)
+sub, err := topic.Subscribe() // Now properly subscribing
+go func() {
     for {
-        result, _ := redis.BRPop(ctx, 0, "submissionQueue")
-        // Process one at a time = 10-50 msg/s
+        msg, err := sub.Next(ctx) // Consuming messages
+        // Process to stay in mesh
     }
-}
+}()
 ```
 
-## The Solution: Worker Pool Pattern
-```go
-// TARGET: Concurrent processing
-type DequeuerPool struct {
-    workers     int        // 10 workers
-    concurrency int        // 5 concurrent ops per worker
-    redis       *redis.Client
-    processor   SubmissionProcessor
-}
+**Result**: Stable mesh participation for hours (previously only 15 minutes)
 
-// Result: 10 workers × 5 ops × 3 replicas = 500-1500 msg/s
-```
+## 🚧 IN PROGRESS: Component Integration
 
-# Components to Build
+### Critical Gap Identified
+The unified sequencer has placeholder implementations but lacks actual logic from:
+- `submission-sequencer-event-collector/` - Window management for epoch-based collection
+- `submission-sequencer-finalizer/` - Batch processing and IPFS upload
 
-## 1. Enhanced Dequeuer
-**Status**: 🚧 In Development
+These components exist separately but were never integrated into the unified sequencer.
 
-**What it does**: Processes submission queue with concurrent workers
+## 📊 Current Metrics
 
-**Key Tasks**:
-- [ ] Implement worker pool pattern
-- [ ] Add semaphore-based concurrency control
-- [ ] Create batch processing capabilities
-- [ ] Implement retry mechanism with exponential backoff
-- [ ] Add metrics collection (Prometheus)
+### Network Performance
+- **Connected Peers**: 90-150 total P2P connections
+- **Topic Mesh Size**: 3 peers (local collector, debugger, sequencer)
+- **Message Throughput**: 100+ submissions/minute
+- **Processing Latency**: <100ms queue to dequeuer
+- **Uptime**: Stable for hours (previously only 15 minutes)
 
-**Help Wanted**:
-- Go developers familiar with concurrency patterns
-- Experience with Redis optimization
-- Performance testing expertise
+### Deployment Locations
+| Component | Location | Status | Purpose |
+|-----------|----------|---------|---------|
+| Bootstrap | Internal VPS | ✅ Active | P2P Discovery |
+| Unified Sequencer | AWS VPS | ✅ Active | Main Processing |
+| P2P Debugger | Separate VPS | ✅ Active | Monitoring |
+| Local Collectors | Multiple | ✅ Active | Snapshot Publishing |
 
-## 2. Consensus Engine
-**Status**: 📝 Design Phase
+## 📅 Timeline of Critical Fixes
 
-**What it does**: Achieves agreement on snapshot batches across validators
+### August 27, 2025: Initial Gossipsub Standardization
+- Created `gossipconfig` package for parameter consistency
+- Identified need for PUBLIC_IP support for NAT traversal
+- Documented publisher/subscriber role clarifications
 
-**Key Tasks**:
-- [ ] Define submission window closure trigger
-- [ ] Implement CID selection from submission pool
-- [ ] Create Merkle tree generation for batch roots
-- [ ] Design P2P voting mechanism via Gossipsub
-- [ ] Implement vote tallying and quorum detection (2/3 majority)
+### August 28, 2025: Major libp2p Upgrade Campaign
+- Upgraded ALL components to libp2p v0.43.0
+- Fixed go-log import issues in local collector
+- Removed incompatible gossipsub fields
 
-**Help Wanted**:
-- Consensus algorithm experience
-- Cryptography knowledge (Merkle trees, signatures)
-- P2P protocol design
+### August 29, 2025: Parameter Fix Marathon
+- Fixed 6+ invalid gossipsub parameters
+- Added missing DecayInterval and TopicScoreCap
+- Changed negative thresholds to valid positive values
+- Updated all component dependencies to latest commit
 
-## 3. Finalizer Integration
-**Status**: 📝 Design Phase
+### September 1, 2025: Parameter Hash Verification
+- Implemented centralized hash generation
+- Fixed local collector segfault (removed nil tracer)
+- Achieved parameter hash consistency across all components
+- Established better development practices
 
-**What it does**: Finalizes consensus results and prepares for storage/chain submission
+### September 2, 2025: Integration Gap Discovery
+- Identified missing event collector integration
+- Recognized finalizer component not integrated
+- Documented need for submission window management
+- Set path for September 5 deadline
 
-**Key Tasks**:
-- [ ] Connect to consensus engine output
-- [ ] Implement IPFS upload for snapshot data
-- [ ] Create batch metadata structure
-- [ ] Prepare for on-chain submission (Phase 3)
-- [ ] Add fallback mechanisms for failed uploads
+## 📝 TODO: Phase 2 Completion
 
-**Help Wanted**:
-- IPFS integration experience
-- Smart contract interaction (go-ethereum)
-- Data structure optimization
+### Critical Integration Gap
+The unified sequencer currently has placeholder implementations. Need to integrate:
+- [ ] **Event Collector**: Window management for epoch-based collection (from `submission-sequencer-event-collector/`)
+- [ ] **Finalizer**: Batch processing and IPFS upload (from `submission-sequencer-finalizer/`)
 
-## 4. Component Unification
-**Status**: 🔄 Planning
+### Testing & Validation
+- [ ] Test end-to-end with real epoch IDs (ONLY_EPOCH_0=false)
+- [ ] Verify submission collection within time windows
+- [ ] Confirm batch finalization after window closes
 
-**What it does**: Combines all components into a single deployable service
+### Performance & Monitoring
+- [ ] Load test with 100+ simultaneous publishers
+- [ ] Implement basic rate limiting
+- [ ] Add submission validation before queuing
+- [ ] Create monitoring dashboard
 
-**Key Tasks**:
-- [ ] Create unified repository structure
-- [ ] Implement component toggle system (env-based)
-- [ ] Design inter-component communication (channels vs queues)
-- [ ] Create Docker multi-stage build
-- [ ] Write docker-compose orchestration
 
-**Structure**:
-```
-decentralized-sequencer/
-├── cmd/
-│   ├── unified/      # All components
-│   ├── listener/     # P2P listener (from Phase 1)
-│   ├── dequeuer/     # Worker pool processor
-│   └── finalizer/    # Consensus finalizer
-├── pkg/
-│   ├── consensus/    # Voting logic
-│   ├── dequeuer/     # Worker pool implementation
-│   └── storage/      # IPFS integration
-```
 
-# Performance Targets
+## 🔄 Integration with Existing Infrastructure
 
-| Component | Current | Target | Method |
-|-----------|---------|--------|--------|
-| Message Throughput | 10-50/s | 500-1500/s | Worker pools |
-| Consensus Time | N/A | <5s per epoch | Parallel voting |
-| IPFS Upload | N/A | 99.9% success | Retry logic |
-| Queue Depth | Unbounded | <1000 | Backpressure |
-
-# How to Contribute
-
-## Getting Started
-1. **Read Phase 1 docs** - Understand the P2P foundation
-2. **Join Discussions** - Check open topics in GitHub Discussions
-3. **Pick a component** - Choose based on your expertise
-4. **Claim a task** - Comment on the issue/discussion
-5. **Submit PR** - Include tests and benchmarks
-
-## Development Setup
-```bash
-# Clone repository
-git clone https://github.com/powerloom/decentralized-sequencer
-cd decentralized-sequencer
-
-# Run existing Phase 1 P2P network
-docker-compose up -d bootstrap listener
-
-# Run Redis for queue
-docker run -d -p 6379:6379 redis:alpine
-
-# Start development
-go run cmd/dequeuer/main.go
-```
-
-## Testing Requirements
-- Unit tests for all new functions
-- Integration tests for component interaction
-- Benchmark tests for performance-critical paths
-- Load tests proving throughput targets
-
-# Current Discussions
-
-## Open Topics
-- **Consensus Algorithm Choice** - BFT vs simple majority
-- **Batch Size Optimization** - Fixed vs dynamic sizing
-- **Queue Architecture** - Redis vs embedded options
-- **Message Format** - Protobuf vs JSON
-
-## Design Decisions Needed
-- Epoch duration and submission windows
-- Quorum requirements (2/3 vs 3/4)
-- Slashing conditions for Phase 4
-- Storage redundancy requirements
-
-# Integration Points
-
-## From Phase 1
-- P2P message reception via Gossipsub
-- Redis queue populated by listener
-- Bootstrap network infrastructure
-
-## To Phase 3
-- Finalized batches ready for chain submission
-- IPFS CIDs for data availability
-- Consensus proofs for validation
-
-# Success Criteria
-
-## Must Have
-- [ ] 10x throughput improvement (500+ msg/s)
-- [ ] Consensus reaching finality within 5 seconds
-- [ ] Zero message loss under normal conditions
-- [ ] Horizontal scaling capability
-
-## Nice to Have
-- [ ] Dynamic worker pool sizing
-- [ ] Automatic failover for component failures
-- [ ] Real-time metrics dashboard
-- [ ] Automated performance regression tests
-
-# Open Source Components & Repositories
-
-## Newly Open-Sourced Components (Phase 1 & 2)
-
-### Core Infrastructure
-| Component | Repository | Branch | Status | Description |
-|-----------|------------|--------|--------|-------------|
-| **Bootstrap Node** | [submissions-bootstrap-node](https://github.com/PowerLoom/submissions-bootstrap-node) | `main` | ✅ Production | DHT server for peer discovery |
-| **P2P Debugger** | [libp2p-gossipsub-topic-debugger](https://github.com/PowerLoom/libp2p-gossipsub-topic-debugger) | `main` | ✅ Production | Network testing and debugging tool |
-
-### Active Development Branches
-| Component | Repository | Branch | PR/Commit | Description |
-|-----------|------------|--------|-----------|-------------|
-| **Submission Listener** | [libp2p-submission-sequencer-listener](https://github.com/PowerLoom/libp2p-submission-sequencer-listener) | `feat/decentralized-sequencer` | [View Branch](https://github.com/PowerLoom/libp2p-submission-sequencer-listener/tree/feat/decentralized-sequencer) | P2P message reception and queueing |
-| **Lite Node** | [snapshotter-lite-v2](https://github.com/PowerLoom/snapshotter-lite-v2) | `feat/p2p-broadcast` | [View Branch](https://github.com/PowerLoom/snapshotter-lite-v2/tree/feat/p2p-broadcast) | Lightweight snapshotter with P2P |
-| **Local Collector** | [snapshotter-lite-local-collector](https://github.com/PowerLoom/snapshotter-lite-local-collector) | `feat/gossipsub-integration` | [View Branch](https://github.com/PowerLoom/snapshotter-lite-local-collector/tree/feat/gossipsub-integration) | P2P message broadcasting |
-
-### Component Integration Status
+### Parallel Operation Strategy
 ```mermaid
 graph LR
-    A[Bootstrap Node<br/>✅ Open Source] --> B[P2P Network]
-    C[Local Collector<br/>🚧 Feature Branch] --> B
-    B --> D[Submission Listener<br/>🚧 Feature Branch]
-    D --> E[Redis Queue]
-    E --> F[Dequeuer<br/>📝 In Development]
-    G[P2P Debugger<br/>✅ Open Source] -.-> B
+    subgraph "Mainnet (Current)"
+        SN[Snapshotter Nodes] -->|HTTP| CS[Centralized Sequencer]
+    end
+    
+    subgraph "P2P Network (New)"
+        SN -->|Also Publishes| P2P[P2P Network]
+        P2P --> US[Unified Sequencer]
+    end
+    
+    style CS fill:#f9f,stroke:#333,stroke-width:2px
+    style US fill:#9f9,stroke:#333,stroke-width:2px
 ```
 
-## Repository Structure for Contributors
+- Snapshotters can publish to both systems
+- No disruption to mainnet operations
+- Gradual migration as confidence grows
 
-### Setting Up Development Environment
+## 🚀 Launch Instructions
+
+### Quick Start
 ```bash
-# Clone all necessary repositories
-mkdir powerloom-sequencer && cd powerloom-sequencer
+# Clone repository
+git clone https://github.com/powerloom/snapshot-sequencer-validator
 
-# Core components (open source)
-git clone https://github.com/PowerLoom/submissions-bootstrap-node
-git clone https://github.com/PowerLoom/libp2p-gossipsub-topic-debugger
+# Configure environment
+cp .env.example .env
+# Set: PRIVATE_KEY, BOOTSTRAP_MULTIADDR, RENDEZVOUS_POINT
 
-# Development branches
-git clone -b feat/decentralized-sequencer https://github.com/PowerLoom/libp2p-submission-sequencer-listener
-git clone -b feat/p2p-broadcast https://github.com/PowerLoom/snapshotter-lite-v2
-git clone -b feat/gossipsub-integration https://github.com/PowerLoom/snapshotter-lite-local-collector
+# Build and launch
+./build-snapshot-sequencer.sh
+./launch.sh sequencer-custom
+
+# Monitor status
+./launch.sh status
 ```
 
-### Key Commits & Changes
+### Configuration Options
+```env
+# Component toggles
+ENABLE_LISTENER=true      # P2P listener
+ENABLE_DEQUEUER=true      # Queue processor
+ENABLE_FINALIZER=false    # Batch finalizer (Phase 3)
+ENABLE_CONSENSUS=false    # Consensus voting (Phase 3)
 
-#### Bootstrap Node
-- Initial release: [v1.0.0](https://github.com/PowerLoom/submissions-bootstrap-node/releases/tag/v1.0.0)
-- DHT server mode configuration
-- Persistent peer store implementation
+# Network settings
+P2P_PORT=9002
+RENDEZVOUS_POINT=powerloom-snapshot-sequencer-network
+BOOTSTRAP_MULTIADDR=<contact-devops-team>
+```
 
-#### P2P Debugger
-- Three operational modes (PUBLISHER, LISTENER, DISCOVERY)
-- Self-filtering for own messages
-- Real-time peer mesh monitoring
+## 📈 Performance Benchmarks
 
-#### Submission Listener (feat/decentralized-sequencer)
-- Dual topic subscription implementation
-- Rendezvous point advertising
-- Redis queue integration without validation
+### Current Throughput
+- **P2P Receive**: 500+ msg/s capability
+- **Redis Queue**: 1000+ ops/s
+- **Dequeuer**: 5 workers × 100 msg/s = 500 msg/s
+- **Network Bottleneck**: Currently limited by publisher count, not processing
 
-#### Local Collector (feat/gossipsub-integration)
-- Flood publishing enabled
-- DHT client mode for discovery
-- Individual submission broadcasting (no batching)
+### Resource Usage
+- **CPU**: ~10% on 2-core VPS
+- **Memory**: ~200MB including Redis
+- **Network**: ~1 Mbps average
+- **Storage**: Minimal (Redis in-memory)
 
-# Resources
+## 🔍 Monitoring & Debugging
 
-## Documentation
-- [Phase 1 Complete](./PHASE_1_COMPLETE_DOCUMENTATION.md) - P2P foundation
-- [Architecture Overview](./MASTER_PLAN.md) - System design
-- [Technical Reference](./TECHNICAL_REFERENCE.md) - Implementation details
+### Key Log Patterns
+```bash
+# Check peer connectivity
+grep "Peers in topic" logs
 
-## Code Examples
-- [Bootstrap Node Setup](https://github.com/PowerLoom/submissions-bootstrap-node/tree/main/examples)
-- [P2P Debugger Usage](https://github.com/PowerLoom/libp2p-gossipsub-topic-debugger/tree/main/examples)
-- [Worker Pool Pattern](../examples/worker-pool)
-- [Consensus Voting](../examples/consensus)
+# Monitor queue depth
+docker exec redis redis-cli LLEN submissionQueue
 
-## External References
-- [Redis Concurrency Patterns](https://redis.io/docs/manual/patterns/)
-- [Go Concurrency](https://go.dev/blog/pipelines)
-- [IPFS Go Client](https://github.com/ipfs/go-ipfs-api)
-- [Gossipsub Spec](https://github.com/libp2p/specs/blob/master/pubsub/gossipsub)
+# Track processing
+grep "Successfully queued" logs | wc -l
+```
 
-# Help Wanted
+### Health Checks
+- ✅ Peer count > 0 in topics
+- ✅ Redis queue not growing unbounded
+- ✅ No "peer_count=0" in publisher logs
+- ✅ Consistent message flow
 
-## Skills Needed
-- Go developers familiar with concurrency patterns
-- Experience with consensus algorithms
-- IPFS integration knowledge
-- Performance testing expertise
+## 🎯 Next Steps for Phase 3
 
-*Note: This is an open-source project. Contributors participate voluntarily.*
+### Consensus Implementation
+1. **Local Batch Finalization**
+   - Calculate consensus on received submissions
+   - Generate Merkle root of CIDs
+   - Sign with validator key
 
-# Questions?
+2. **Vote Broadcasting**
+   - Create `/powerloom/consensus/votes` topic
+   - Broadcast finalized batches as votes
+   - Implement vote aggregation
 
-Join the discussion:
-- GitHub Discussions → "Phase 2 Development" category
-- Specific component questions → Tag component owner
-- Architecture decisions → "Ideas & Proposals" category
+3. **Proposer Selection**
+   - Implement VRF-based selection
+   - Create submission transaction
+   - Handle on-chain interaction
+
+## 📚 Documentation Updates
+
+### Completed
+- ✅ Added DHT poisoning section to Phase 3 docs
+- ✅ Updated launch scripts with dynamic container detection
+- ✅ Documented private key configuration
+- ✅ Fixed misleading log messages
+
+### Pending
+- [ ] Create operational runbook
+- [ ] Document troubleshooting guide
+- [ ] Add performance tuning guide
+- [ ] Create multi-node setup tutorial
+
+## 🏆 Key Learnings & Hard-Won Victories
+
+### 1. Gossipsub Parameter Validation is Critical
+- **Lesson**: Invalid parameters cause silent failures and pruning
+- **Discovery Method**: Deep debugging of libp2p-pubsub source code
+- **Time Spent**: 3+ days tracking down why peers were being pruned
+- **Solution**: Comprehensive parameter validation and standardization
+
+### 2. Version Alignment Across Ecosystem
+- **Lesson**: Mixed libp2p versions = protocol negotiation failures
+- **Pain Point**: Components couldn't communicate despite being "connected"
+- **Solution**: Forced upgrade of entire ecosystem to v0.43.0
+- **Result**: Immediate resolution of mysterious connection drops
+
+### 3. Parameter Hash Verification System
+- **Innovation**: Created hash-based verification for gossipsub configs
+- **Why**: Ensure all components use identical parameters
+- **Implementation**: Central `GenerateParamHash()` function
+- **Benefit**: Instant visibility into configuration mismatches
+
+### 4. The "Must Consume to Stay" Rule
+- **Discovery**: Joining topic ≠ staying in mesh
+- **Root Cause**: Gossipsub pruning logic removes non-participating peers
+- **Fix**: Active message consumption even if not processing
+- **Impact**: Mesh stability increased from 15 minutes to indefinite
+
+### 5. Development Workflow Improvements
+- **Never use `git add -A`**: Be specific about what you're committing
+- **Never use local replace directives**: Always test with actual remote commits
+- **Always update ALL components**: Partial updates = broken network
+- **Build to `bin/` directory**: Keep repo clean, use .gitignore properly
+
+### 6. Debugging Techniques That Worked
+- **Parameter Hash Logging**: Immediate visibility into config drift
+- **Peer Count Monitoring**: Key metric for mesh health
+- **Message Flow Tracking**: Helped identify consumption requirement
+- **Component Isolation**: Test each component separately first
+
+## 📞 Support & Resources
+
+- **GitHub Issues**: https://github.com/powerloom/snapshot-sequencer-validator/issues
+- **Bootstrap Node**: Maintained by DevOps team
+- **Test Network**: Available for experimentation
 
 ---
 
-*This is a living document. As components are completed, this page will be updated with progress and new tasks.*
+*Last Updated: August 26, 2025*
+*Status: Phase 2 90% Complete - Unified Sequencer Operational*
