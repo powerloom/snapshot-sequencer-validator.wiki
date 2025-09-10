@@ -4,7 +4,7 @@ We are well enroute to building an open-source decentralized sequencer network f
 
 # 🎯 Current Status
 - ✅ **Phase 1: P2P Network** - COMPLETE (August 2025)
-- 🚧 **Phase 2: Decentralized Sequencer Implementation** - IN PROGRESS
+- 🚧 **Phase 2: Decentralized Sequencer Implementation** -COMPLETE (September 10 2025)
 - 📅 **Phase 3: Finalization attestations and consensus among decentralized sequencers/validators**
 - 🔮 **Phase 4: DA/Storage Integration** 
 
