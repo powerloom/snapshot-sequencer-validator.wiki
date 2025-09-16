@@ -11,8 +11,8 @@ We are well enroute to building an open-source decentralized sequencer network f
 # 🚀 Quick Links
 - [Overview and Technical Reference](Technical-Reference)
 - [See Phase 1 Complete Implementation](./Phase-1:-P2P-Network-Foundation)
-- [Current Work - Phase 2](./Phase-2:-Sequencer-Implementation(WIP))
-- [Proposed Phase 3 Consensus and On-Chain work](./Phase-3:-Decentralized-Consensus-&-On‐Chain-Finalization-Architecture)
+- [Completed: Phase 2](./Phase-2:-Sequencer-Implementation(WIP))
+- [WIP: Phase 3 Consensus and On-Chain work](./Phase-3:-Decentralized-Consensus-&-On‐Chain-Finalization-Architecture)
 - [How to Contribute](./Contributing)
 
 
