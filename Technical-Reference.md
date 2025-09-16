@@ -1,166 +1,148 @@
-# Technical Reference - Powerloom Decentralized Sequencer
+# Technical Reference - Powerloom Decentralized Sequencer-Validator (DSV) Network
 
 ## Table of Contents
 1. [Repository Structure](#repository-structure)
-2. [Docker Configurations](#docker-configurations)
-3. [API Specifications](#api-specifications)
-4. [Network Configuration](#network-configuration)
-5. [Performance Benchmarks](#performance-benchmarks)
-6. [Component Specifications](#component-specifications)
-7. [Environment Variables](#environment-variables)
-8. [Build and Deployment](#build-and-deployment)
+2. [Architecture Overview](#architecture-overview)
+3. [Docker Configurations](#docker-configurations)
+4. [Message Specifications](#message-specifications)
+5. [Network Configuration](#network-configuration)
+6. [Environment Variables](#environment-variables)
+7. [Build and Deployment](#build-and-deployment)
+8. [Monitoring and Operations](#monitoring-and-operations)
+9. [Performance Characteristics](#performance-characteristics)
+10. [Storage Integration](#storage-integration)
 
 ## Repository Structure
 
 ```
-powerloom-decentralized-sequencer/
+snapshot-sequencer-validator/
 ├── README.md                           # Project overview and quick start
-├── LICENSE                            # Apache 2.0 or MIT (TBD)
-├── CONTRIBUTING.md                    # Contribution guidelines
-├── Makefile                           # Build automation
-├── go.mod                             # Go dependencies
+├── LICENSE                            # Apache 2.0 License
+├── go.mod                             # Go 1.25 dependencies
 ├── go.sum                             # Dependency checksums
+├── .env.example                       # Environment configuration template
+├── launch.sh                          # Main orchestrator script
+├── start.sh                           # Service starter script
+├── stop.sh                            # Service stopper script
+├── build.sh                           # Build all binaries
+├── build-docker.sh                    # Build Docker images
 │
 ├── cmd/                               # Entry points for services
-│   ├── unified/                      # All-in-one binary
-│   │   └── main.go                   # Runs all components with flags
-│   ├── listener/                     # P2P listener service
-│   │   └── main.go                   # Gossipsub message reception
-│   ├── collector/                    # Event collector service
-│   │   └── main.go                   # P2P message broadcasting
-│   ├── dequeuer/                     # Dequeuer worker service
-│   │   └── main.go                   # Worker pool processor
-│   ├── finalizer/                    # Finalizer worker service
-│   │   └── main.go                   # Consensus and storage
-│   ├── debugger/                     # P2P network debugger
-│   │   └── main.go                   # Network testing tool
-│   └── bootstrap/                    # Bootstrap node
-│       └── main.go                   # DHT routing server
+│   ├── unified/                      # Unified binary (all components)
+│   │   └── main.go                   # Main entry with component toggles
+│   └── sequencer-consensus-test/     # Consensus testing binary
+│       └── main.go                   # P2P consensus tester
 │
-├── pkg/                               # Shared packages
+├── pkgs/                              # Core packages
 │   ├── p2p/                         # P2P networking layer
 │   │   ├── host.go                 # libp2p host management
-│   │   ├── gossip.go               # Gossipsub implementation
-│   │   ├── discovery.go            # DHT client mode, rendezvous
-│   │   └── messages.go             # Message types and encoding
+│   │   └── batch_broadcaster.go    # Batch broadcasting logic
 │   │
-│   ├── collector/                   # Event collection logic
-│   │   ├── events.go               # Event types and structures
-│   │   ├── watcher.go              # Contract event monitoring
-│   │   └── broadcaster.go         # P2P message publishing
+│   ├── gossipconfig/                # Gossipsub configurations
+│   │   ├── snapshot_submissions_mesh.go  # Submission topic config
+│   │   └── validator_votes_mesh.go       # Consensus topic config
 │   │
-│   ├── dequeuer/                    # Enhanced dequeuer (Phase 2)
-│   │   ├── worker.go               # Worker pool implementation
-│   │   ├── pool.go                # Pool manager with semaphores
-│   │   ├── handler.go              # Submission processing logic
-│   │   └── metrics.go              # Prometheus metrics
+│   ├── submissions/                 # Submission handling
+│   │   ├── types.go                # Submission data structures
+│   │   └── dequeuer.go             # Queue processing logic
 │   │
 │   ├── consensus/                   # Consensus implementation
-│   │   ├── voting.go               # P2P voting mechanism
-│   │   ├── merkle.go               # Merkle tree generation
-│   │   ├── state.go                # Consensus state machine
-│   │   └── finality.go             # Finality detection (2/3 majority)
+│   │   ├── batch_generator.go      # Merkle tree batch generation
+│   │   └── signature_aggregator.go # BLS signature aggregation (mocked)
 │   │
-│   ├── storage/                     # Storage abstraction layer
-│   │   ├── interface.go            # Storage provider interface
-│   │   ├── ipfs.go                 # IPFS implementation
-│   │   ├── eigenda.go              # EigenDA implementation (Phase 4)
-│   │   ├── celestia.go             # Celestia implementation (Phase 4)
-│   │   └── arweave.go              # Arweave implementation (Phase 4)
+│   ├── ipfs/                        # IPFS integration
+│   │   └── client.go               # Kubo/Boxo client implementation
 │   │
-│   ├── redis/                       # Redis client and utilities
-│   │   ├── client.go               # Connection management
-│   │   ├── queues.go               # Queue operations
-│   │   └── pubsub.go               # Pub/sub channels
+│   ├── identity/                    # Identity verification
+│   │   └── verifier.go             # Slot ownership verification
 │   │
-│   ├── blockchain/                  # Ethereum interaction
-│   │   ├── client.go               # go-ethereum wrapper
-│   │   ├── contracts.go            # Contract bindings
-│   │   └── submission.go           # On-chain submission logic
+│   ├── deduplication/               # Deduplication service
+│   │   └── deduplicator.go         # Redis-based dedup with LRU cache
 │   │
-│   └── common/                      # Shared utilities
-│       ├── types.go                # Common data structures
-│       ├── config.go               # Configuration management
-│       └── logger.go               # Structured logging
+│   ├── eventmonitor/                # Event monitoring
+│   │   ├── monitor.go              # EpochReleased event watcher
+│   │   └── abi_loader.go           # Contract ABI loader
+│   │
+│   └── workers/                     # Worker management
+│       └── monitoring.go            # Pipeline health monitoring
 │
-├── config/                            # Configuration files
-│   ├── config.yaml                  # Default configuration
-│   ├── config.dev.yaml              # Development settings
-│   └── config.prod.yaml             # Production settings
+├── docker/                            # Docker configurations
+│   ├── Dockerfile                   # Unified service image
+│   ├── Dockerfile.bootstrap         # Bootstrap node image
+│   └── Dockerfile.debug             # Debug tools image
 │
-├── deployments/                       # Deployment configurations
-│   ├── docker/
-│   │   ├── Dockerfile              # Multi-stage build
-│   │   ├── Dockerfile.bootstrap    # Bootstrap node image
-│   │   └── Dockerfile.debugger     # Debugger tool image
-│   ├── docker-compose.yml          # Full stack deployment
-│   ├── docker-compose.dev.yml      # Development overrides
-│   └── k8s/                        # Kubernetes manifests
-│       ├── namespace.yaml
-│       ├── configmap.yaml
-│       ├── deployments/
-│       └── services/
+├── docker-compose.yml                # Production deployment
+├── docker-compose.distributed.yml   # Distributed deployment
+├── docker-compose.debug.yml         # Debug configuration
+├── docker-compose.snapshot-sequencer.yml # Legacy compatibility
 │
-├── scripts/                          # Automation scripts
-│   ├── build.sh                    # Build all binaries
-│   ├── test.sh                     # Run test suite
-│   ├── benchmark.sh                # Performance testing
-│   └── deploy.sh                   # Deployment helper
+├── scripts/                          # Operational scripts
+│   ├── monitor_simple.sh           # Basic monitoring
+│   ├── monitor_pipeline.sh         # Pipeline status monitor
+│   ├── monitor_batch_docker.sh     # Docker batch monitor
+│   └── check_batch_status.sh       # Batch verification
 │
-├── examples/                         # Working examples
-│   ├── p2p-debugger/               # Phase 1 debugger
-│   ├── bootstrap-node/             # Bootstrap setup
-│   ├── worker-pool/                # Dequeuer pattern
-│   └── test-network/               # Complete test setup
+├── docs/                             # Documentation
+│   ├── VPS_DEPLOYMENT.md           # VPS deployment guide
+│   ├── P2P_NETWORK_SETUP_GUIDE.md  # P2P network setup
+│   ├── GOSSIPSUB_MESH_PARAMETERS_REFERENCE.md # Mesh tuning
+│   └── MONITORING_GUIDE.md         # Monitoring setup
 │
-├── test/                            # Test files
-│   ├── integration/                # Integration tests
-│   ├── e2e/                       # End-to-end tests
-│   └── load/                      # Load testing
+├── abi/                              # Contract ABIs
+│   └── ProtocolContract.json       # Protocol state contract ABI
 │
-└── docs/                            # Additional documentation
-    ├── api/                        # API documentation
-    ├── architecture/               # Design documents
-    └── deployment/                 # Deployment guides
+└── bin/                              # Built binaries (gitignored)
+    └── unified                      # Main executable
+```
+
+## Architecture Overview
+
+### Unified Service Architecture
+The DSV network uses a **unified binary architecture** where a single executable runs multiple components based on environment toggles:
+
+- **P2P Listener** (`ENABLE_LISTENER=true`): Receives snapshot submissions via gossipsub
+- **Dequeuer** (`ENABLE_DEQUEUER=true`): Processes submissions from Redis queue
+- **Finalizer** (`ENABLE_FINALIZER=true`): Generates Merkle batches and stores to IPFS
+- **Consensus** (`ENABLE_CONSENSUS=true`): Participates in validator voting
+- **Event Monitor** (`ENABLE_EVENT_MONITOR=true`): Watches for EpochReleased events
+
+### Data Flow Pipeline
+```
+EpochReleased Event → Submission Window Opens
+    ↓
+P2P Submissions (gossipsub) → Redis Queue
+    ↓
+Dequeuer Workers → Validation & Processing
+    ↓
+Finalizer → Merkle Tree Generation → IPFS Storage
+    ↓
+Consensus Voting (CID exchange) → Finalized Batch
 ```
 
 ## Docker Configurations
 
-### Multi-Stage Dockerfile
+### Main Dockerfile (Go 1.25)
 ```dockerfile
-# Build stage
-FROM golang:1.21-alpine AS builder
+FROM golang:1.25-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o unified cmd/unified/main.go
 
-# Runtime stage
 FROM alpine:latest
-RUN apk --no-cache add ca-certificates
+RUN apk --no-cache add ca-certificates bash
 WORKDIR /root/
 COPY --from=builder /app/unified .
-COPY --from=builder /app/config ./config
+COPY --from=builder /app/abi ./abi
 ENTRYPOINT ["./unified"]
 ```
 
-### Docker Compose Configuration
+### Docker Compose Services
 ```yaml
 version: '3.8'
 
 services:
-  bootstrap:
-    image: powerloom/sequencer-bootstrap:latest
-    ports:
-      - "9100:9100"
-    environment:
-      - PRIVATE_KEY=${BOOTSTRAP_PRIVATE_KEY}
-      - LOG_LEVEL=info
-    volumes:
-      - bootstrap-data:/data
-    restart: unless-stopped
-
   redis:
     image: redis:7-alpine
     ports:
@@ -168,90 +150,318 @@ services:
     volumes:
       - redis-data:/data
     command: redis-server --appendonly yes
-    restart: unless-stopped
 
-  listener:
-    image: powerloom/sequencer-listener:latest
-    depends_on:
-      - bootstrap
-      - redis
+  ipfs:
+    image: ipfs/kubo:latest
+    ports:
+      - "5001:5001"  # API
+      - "8080:8080"  # Gateway
+    volumes:
+      - ipfs-data:/data/ipfs
     environment:
-      - BOOTSTRAP_NODE=/ip4/bootstrap/tcp/9100/p2p/${BOOTSTRAP_PEER_ID}
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - RENDEZVOUS_POINT=powerloom-snapshot-sequencer-network
-      - PRIVATE_KEY=${LISTENER_PRIVATE_KEY}
-    restart: unless-stopped
+      - IPFS_PROFILE=server
 
-  dequeuer:
-    image: powerloom/sequencer-dequeuer:latest
+  unified-sequencer:
+    image: powerloom/sequencer-validator:latest
     depends_on:
       - redis
+      - ipfs
     environment:
+      - SEQUENCER_ID=unified-1
       - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - WORKER_COUNT=10
-      - CONCURRENCY_PER_WORKER=5
-      - BATCH_SIZE=100
-    deploy:
-      replicas: 3
-    restart: unless-stopped
-
-  finalizer:
-    image: powerloom/sequencer-finalizer:latest
-    depends_on:
-      - redis
-    environment:
-      - REDIS_HOST=redis
-      - IPFS_API=${IPFS_API}
-      - ETH_RPC=${ETH_RPC}
-      - CONTRACT_ADDRESS=${PROTOCOL_STATE_CONTRACT}
+      - IPFS_HOST=ipfs:5001
+      - ENABLE_LISTENER=true
+      - ENABLE_DEQUEUER=true
+      - ENABLE_FINALIZER=true
+      - BOOTSTRAP_MULTIADDR=${BOOTSTRAP_MULTIADDR}
+    ports:
+      - "9001:9001"  # P2P port
+      - "8080:8080"  # API port
+    volumes:
+      - ./config:/root/config
     restart: unless-stopped
 
 volumes:
-  bootstrap-data:
   redis-data:
+  ipfs-data:
 ```
 
-## API Specifications
+## Message Specifications
 
-### P2P Message Format
-```protobuf
-message SnapshotSubmission {
-  string request_id = 1;
-  string snapshot_cid = 2;
-  uint64 epoch_id = 3;
-  string project_id = 4;
-  uint64 slot_id = 5;
-  bytes signature = 6;
-  int64 timestamp = 7;
-}
-
-message ConsensusVote {
-  string batch_root = 1;
-  uint64 epoch_id = 2;
-  string voter_id = 3;
-  bytes signature = 4;
-  int64 timestamp = 5;
+### P2P Submission Format
+```go
+type P2PSnapshotSubmission struct {
+    RequestID    string `json:"request_id"`
+    SnapshotCID  string `json:"snapshot_cid"`
+    EpochID      uint64 `json:"epoch_id"`
+    ProjectID    string `json:"project_id"`
+    SlotID       uint64 `json:"slot_id"`
+    Timestamp    int64  `json:"timestamp"`
+    SubmitterPeerID string `json:"submitter_peer_id"`
+    Signature    []byte `json:"signature"`
 }
 ```
 
-### REST API Endpoints
+### Submission Metadata (Phase 2-3)
+```go
+type SubmissionMetadata struct {
+    SubmitterID   string    // Peer/slot ID
+    SnapshotCID   string    // Submitted data CID
+    Timestamp     uint64
+    Signature     []byte
+    SlotID        uint64
+    VoteCount     int       // Consensus tracking
+}
+```
+
+### Finalized Batch Structure
+```go
+type FinalizedBatch struct {
+    EpochID           uint64                              `json:"epochId"`
+    BatchCID          string                              `json:"batchCid"`
+    MerkleRoot        string                              `json:"merkleRoot"`
+    SubmissionDetails map[string][]SubmissionMetadata    `json:"submissionDetails"`
+    ProjectVotes      map[string]map[string]int          `json:"projectVotes"`
+    BLSSignature      string                              `json:"blsSignature"`
+    Timestamp         int64                               `json:"timestamp"`
+}
+```
+
+## Network Configuration
+
+### P2P Topics
+```yaml
+# Discovery and bootstrapping
+discovery_topic: /powerloom/snapshot-submissions/0
+
+# Main submission topic
+submission_topic: /powerloom/snapshot-submissions/all
+
+# Consensus topics (Phase 3)
+consensus_topic: /powerloom/consensus/votes
+batch_broadcast: /powerloom/consensus/batches
+
+# Rendezvous point
+rendezvous: powerloom-snapshot-sequencer-network
+```
+
+### Gossipsub Parameters
+```yaml
+# Mesh configuration (from gossipconfig package)
+D: 8            # Target mesh degree
+Dlo: 6          # Low watermark
+Dhi: 12         # High watermark
+Dlazy: 6        # Gossip degree
+
+# Timing
+HeartbeatInterval: 700ms
+HistoryLength: 5
+HistoryGossip: 3
+
+# Network
+FloodPublish: true
+PeerExchange: true
+DirectPeers: []  # Bootstrap nodes
+```
+
+## Environment Variables
+
+### Core Configuration
+```bash
+# Identity
+SEQUENCER_ID=unified-sequencer-1
+PRIVATE_KEY=                    # Auto-generated if empty
+PUBLIC_IP=                       # Public IP for NAT traversal
+
+# P2P Network
+P2P_PORT=9001
+BOOTSTRAP_MULTIADDR=             # Required for peer discovery
+RENDEZVOUS_POINT=powerloom-snapshot-sequencer-network
+
+# Redis
+REDIS_HOST=localhost
+REDIS_PORT=6379
+REDIS_DB=0
+REDIS_PASSWORD=
+```
+
+### Component Toggles
+```bash
+ENABLE_LISTENER=true            # P2P gossipsub listener
+ENABLE_DEQUEUER=true            # Queue processor
+ENABLE_FINALIZER=true           # Batch finalization
+ENABLE_CONSENSUS=true           # Validator consensus
+ENABLE_EVENT_MONITOR=false      # Epoch event monitoring
+```
+
+### Worker Configuration
+```bash
+# Dequeuer
+DEQUEUER_WORKERS=5              # Parallel submission processors
+DEQUEUER_REPLICAS=3             # Docker compose scaling
+SUBMISSION_FORMAT_STRATEGY=auto # auto, single, batch
+
+# Finalizer
+FINALIZER_WORKERS=5             # Parallel batch processors
+FINALIZATION_BATCH_SIZE=20      # Projects per batch part
+FINALIZER_REPLICAS=2            # For redundancy
+```
+
+### Storage & IPFS
+```bash
+STORAGE_PROVIDER=ipfs           # Currently only IPFS implemented
+IPFS_HOST=localhost:5001        # IPFS API endpoint
+DA_PROVIDER=none                # Future: eigenda, celestia, avail
+```
+
+### Blockchain Configuration
+```bash
+# Powerloom Protocol Chain
+POWERLOOM_RPC_NODES=http://localhost:8545,http://localhost:8546
+PROTOCOL_STATE_CONTRACT=0xE88E5f64AEB483d7057645326AdDFA24A3B312DF
+DATA_MARKET_ADDRESSES=0x0C2E22fe7526fAeF28E7A58c84f8723dEFcE200c
+
+# Source Chain
+SOURCE_RPC_NODES=["https://eth-mainnet.g.alchemy.com/v2/KEY"]
+CONTRACT_ABI_PATH=./abi/ProtocolContract.json
+```
+
+### Event Monitoring
+```bash
+SUBMISSION_WINDOW_DURATION=60    # Seconds
+MAX_CONCURRENT_WINDOWS=100
+EVENT_POLL_INTERVAL=12
+EVENT_START_BLOCK=0             # 0 = current block
+EVENT_BLOCK_BATCH_SIZE=1000
+```
+
+### Performance & Debugging
+```bash
+# Connection Manager
+CONN_MANAGER_LOW_WATER=100
+CONN_MANAGER_HIGH_WATER=400
+GOSSIPSUB_HEARTBEAT_MS=700
+
+# Deduplication
+DEDUP_ENABLED=true
+DEDUP_LOCAL_CACHE_SIZE=10000
+DEDUP_TTL_SECONDS=7200
+
+# Monitoring
+DEBUG_MODE=false
+LOG_LEVEL=info
+METRICS_PORT=9090
+API_PORT=8080
+PIPELINE_HEALTH_MONITORING=false
+```
+
+## Build and Deployment
+
+### Building from Source
+```bash
+# Clone repository
+git clone https://github.com/powerloom/snapshot-sequencer-validator
+cd snapshot-sequencer-validator/decentralized-sequencer
+
+# Build unified binary
+./build.sh
+# Output: bin/unified
+
+# Build Docker images
+./build-docker.sh
+```
+
+### Deployment Methods
+
+#### 1. Launch Script (Recommended)
+```bash
+# Configure .env file
+cp .env.example .env
+nano .env
+
+# Use launch script for management
+./launch.sh build    # Build binaries
+./launch.sh start    # Start services
+./launch.sh stop     # Stop services
+./launch.sh restart  # Restart services
+./launch.sh logs     # View logs
+./launch.sh status   # Check status
+./launch.sh monitor  # Run monitor script
+```
+
+#### 2. Docker Compose
+```bash
+# Start all services
+docker compose -f docker-compose.yml up -d
+
+# Scale dequeuer workers
+docker compose up -d --scale unified-sequencer=3
+
+# View logs
+docker compose logs -f unified-sequencer
+```
+
+#### 3. Direct Binary
+```bash
+# Export environment variables
+export SEQUENCER_ID=node-1
+export REDIS_HOST=localhost
+export ENABLE_LISTENER=true
+export ENABLE_DEQUEUER=true
+
+# Run unified binary
+./bin/unified
+```
+
+## Monitoring and Operations
+
+### Monitor Scripts
+```bash
+# Basic monitoring
+./scripts/monitor_simple.sh
+
+# Pipeline monitoring (comprehensive)
+./scripts/monitor_pipeline.sh
+
+# Docker-specific monitoring
+./scripts/monitor_batch_docker.sh
+
+# Batch status check
+./scripts/check_batch_status.sh <epoch_id>
+```
+
+### Key Redis Structures
+```yaml
+# Submission queues
+submissionQueue: Raw P2P submissions
+processingSubmission:{id}: Submission being processed
+{protocol}:{market}:processed:{seq}:{id}: Validated submissions
+{protocol}:{market}:epoch:{id}:processed: Epoch submissions
+
+# Windows
+epoch:{market}:{epochId}:window: Status (open/closed with 1hr TTL)
+
+# Finalization
+{protocol}:{market}:finalizationQueue: Ready for finalization
+batch:finalized:{epochId}: Finalized batches with IPFS CID
+
+# Monitoring
+pipeline:health:{component}: Component health status
+submission_stats:{epochId}: Epoch statistics
+```
+
+### API Endpoints
 ```yaml
 # Health Check
 GET /health
-Response: {"status": "healthy", "version": "1.0.0"}
-
-# Metrics (Prometheus)
-GET /metrics
-Response: Prometheus format metrics
+Response: {"status": "healthy", "version": "1.0.0", "uptime": 3600}
 
 # P2P Status
 GET /p2p/status
 Response: {
   "peer_id": "12D3KooW...",
   "connected_peers": 42,
-  "topics": ["/powerloom/snapshot-submissions/all"],
+  "subscribed_topics": ["/powerloom/snapshot-submissions/all"],
   "mesh_peers": {"topic": 5}
 }
 
@@ -260,299 +470,59 @@ GET /queue/status
 Response: {
   "submission_queue_depth": 234,
   "processing_rate": 523.4,
-  "worker_status": {"active": 10, "idle": 0}
+  "active_workers": 5,
+  "processed_total": 12345
+}
+
+# Batch Status
+GET /batch/{epochId}
+Response: {
+  "epoch_id": 1234,
+  "batch_cid": "QmXxx...",
+  "merkle_root": "0xabc...",
+  "submission_count": 45
 }
 ```
 
-## Network Configuration
+## Performance Characteristics
 
-### Bootstrap Node
-```yaml
-multiaddr: /ip4/159.203.190.22/tcp/9100/p2p/12D3KooWN4ovysY4dp45NhLPQ9ywEhK3Z1GmaCVhQKrKHrtk1R2x
-role: DHT server, peer discovery
-ports:
-  - p2p: 9100
-  - metrics: 9101
-```
+### Current Metrics (Phase 2-3)
+| Component | Performance | Notes |
+|-----------|------------|-------|
+| P2P Message Propagation | <1s (subsecond) | Mesh network with flood publishing |
+| Submission Processing | 500-1000/s | With 5 workers × 3 replicas |
+| Batch Finalization | <5s per epoch | Parallel merkle generation |
+| IPFS Upload | 99%+ success | With retry mechanism |
+| Consensus Formation | Near-instant | CID-based voting (90% bandwidth reduction) |
 
-### Topic Configuration
-```yaml
-discovery_topic: /powerloom/snapshot-submissions/0
-submission_topic: /powerloom/snapshot-submissions/all
-rendezvous_point: powerloom-snapshot-sequencer-network
-```
+### Scalability
+- **Horizontal Scaling**: Add more unified instances with same config
+- **Worker Scaling**: Increase DEQUEUER_WORKERS and FINALIZER_WORKERS
+- **Redis Clustering**: Supports Redis cluster mode for queue distribution
+- **IPFS Pinning**: Multiple IPFS nodes for redundancy
 
-### Network Parameters
-```yaml
-dht:
-  mode: client  # Non-bootstrap nodes
-  routing_table_refresh: 5m
-  
-gossipsub:
-  flood_publish: true
-  peer_exchange: true
-  heartbeat_interval: 1s
-  history_length: 5
-  history_gossip: 3
-  d: 6  # Desired mesh degree
-  d_low: 4
-  d_high: 12
-```
+## Storage Integration
 
-## Performance Benchmarks
-
-### Current vs Target Performance
-| Component | Current | Target | Method |
-|-----------|---------|--------|--------|
-| Message Throughput | 10-50/s | 500-1500/s | Worker pools |
-| Peer Discovery | 30s | <10s | Rendezvous + DHT |
-| Consensus Time | N/A | <5s | Parallel voting |
-| Queue Processing | 50/s | 1000/s | Concurrent workers |
-| IPFS Upload | N/A | 99.9% | Retry mechanism |
-| Network Formation | 60s | <30s | Two-level topics |
-
-### Load Testing Results
-```yaml
-test_scenario: 1000_submissions_per_second
-duration: 10_minutes
-results:
-  messages_sent: 600000
-  messages_received: 599987
-  success_rate: 99.998%
-  avg_latency: 127ms
-  p95_latency: 342ms
-  p99_latency: 892ms
-```
-
-## Component Specifications
-
-### Dequeuer Worker Pool
+### IPFS (Current Implementation)
 ```go
-type DequeuerConfig struct {
-    WorkerCount        int    // Default: 10
-    ConcurrencyPerWorker int  // Default: 5
-    BatchSize         int    // Default: 100
-    MaxRetries        int    // Default: 3
-    RetryBackoff      time.Duration // Default: 1s
+// Using Kubo/Boxo client
+type IPFSClient struct {
+    client *rpc.HttpApi
+    ctx    context.Context
 }
 
-// Performance: 10 workers × 5 concurrent × 3 replicas = 150 concurrent operations
-```
-
-### Consensus Parameters
-```go
-type ConsensusConfig struct {
-    EpochDuration    time.Duration // 60 seconds
-    VotingWindow     time.Duration // 10 seconds
-    QuorumThreshold  float64       // 0.67 (2/3 majority)
-    MinValidators    int           // 3
-    MaxBatchSize     int           // 1000 submissions
+// Graceful degradation when IPFS unavailable
+if ipfsClient == nil {
+    log.Warn("IPFS not available, skipping storage")
+    return
 }
 ```
 
-### Storage Provider Interface
-```go
-type StorageProvider interface {
-    Store(ctx context.Context, data []byte) (string, error)
-    Retrieve(ctx context.Context, cid string) ([]byte, error)
-    Pin(ctx context.Context, cid string) error
-    GetMetrics() StorageMetrics
-}
-```
-
-## Environment Variables
-
-### Core Configuration
-```bash
-# Network
-PRIVATE_KEY=                    # Node private key (auto-generated if empty)
-PUBLIC_IP=                       # Public IP for P2P (auto-detected if empty)
-LISTEN_PORT=4001                # P2P listen port
-
-# Bootstrap
-BOOTSTRAP_NODE=/ip4/159.203.190.22/tcp/9100/p2p/12D3KooW...
-RENDEZVOUS_POINT=powerloom-snapshot-sequencer-network
-
-# Redis
-REDIS_HOST=localhost
-REDIS_PORT=6379
-REDIS_PASSWORD=
-REDIS_DB=0
-
-# Logging
-LOG_LEVEL=info                  # debug, info, warn, error
-LOG_FORMAT=json                  # json, text
-```
-
-### Component-Specific
-```bash
-# Dequeuer
-WORKER_COUNT=10
-CONCURRENCY_PER_WORKER=5
-BATCH_SIZE=100
-PROCESSING_TIMEOUT=30s
-
-# Consensus
-EPOCH_DURATION=60s
-VOTING_WINDOW=10s
-QUORUM_THRESHOLD=0.67
-
-# Storage
-STORAGE_PROVIDER=ipfs           # ipfs, eigenda, celestia, arweave
-IPFS_API=/ip4/127.0.0.1/tcp/5001
-IPFS_TIMEOUT=30s
-
-# Blockchain
-ETH_RPC=https://ethereum-rpc.powerloom.io
-CHAIN_ID=1
-PROTOCOL_STATE_CONTRACT=0x...
-SUBMISSION_GAS_LIMIT=500000
-```
-
-## Build and Deployment
-
-### Building from Source
-```bash
-# Clone repository
-git clone https://github.com/powerloom/decentralized-sequencer
-cd decentralized-sequencer
-
-# Build all components
-make build-all
-
-# Build specific component
-make build-listener
-make build-dequeuer
-make build-finalizer
-
-# Build unified binary
-make build-unified
-
-# Run tests
-make test
-
-# Run benchmarks
-make benchmark
-```
-
-### Deployment Options
-
-#### 1. Docker Compose (Development)
-```bash
-# Start all services
-docker-compose up -d
-
-# Scale dequeuer workers
-docker-compose up -d --scale dequeuer=3
-
-# View logs
-docker-compose logs -f dequeuer
-```
-
-#### 2. Kubernetes (Production)
-```bash
-# Create namespace
-kubectl create namespace powerloom-sequencer
-
-# Apply configurations
-kubectl apply -f deployments/k8s/
-
-# Scale deployments
-kubectl scale deployment dequeuer --replicas=10 -n powerloom-sequencer
-
-# Check status
-kubectl get pods -n powerloom-sequencer
-```
-
-#### 3. Binary Deployment (Manual)
-```bash
-# Run bootstrap node
-./bootstrap --config config/bootstrap.yaml
-
-# Run listener
-./listener --bootstrap /ip4/159.203.190.22/tcp/9100/p2p/... \
-          --redis-host localhost
-
-# Run dequeuer with workers
-./dequeuer --workers 10 --concurrency 5 --redis-host localhost
-
-# Run unified (all components)
-./unified --enable-listener --enable-dequeuer --enable-finalizer
-```
-
-### Health Checks
-```bash
-# Check P2P connectivity
-curl http://localhost:8080/p2p/status
-
-# Check queue depth
-curl http://localhost:8080/queue/status
-
-# Prometheus metrics
-curl http://localhost:9090/metrics
-```
-
-### Monitoring Stack
-```yaml
-# Prometheus configuration
-scrape_configs:
-  - job_name: 'sequencer'
-    static_configs:
-      - targets: 
-        - 'listener:9090'
-        - 'dequeuer:9090'
-        - 'finalizer:9090'
-
-# Grafana dashboards available at:
-# https://github.com/powerloom/decentralized-sequencer/tree/main/monitoring
-```
-
-## Debugging Tools
-
-### P2P Debugger Usage
-```bash
-# Publisher mode - sends test messages
-./debugger --mode PUBLISHER --interval 30s
-
-# Listener mode - monitors messages
-./debugger --mode LISTENER
-
-# Discovery mode - watches peer joining
-./debugger --mode DISCOVERY
-
-# Combined debugging
-./debugger --mode ALL --verbose
-```
-
-### Common Issues and Solutions
-| Issue | Cause | Solution |
-|-------|-------|----------|
-| `peer_count=0` | DHT not propagated | Wait 30s, check rendezvous |
-| Messages not received | Flood publish disabled | Enable in config |
-| High queue depth | Insufficient workers | Scale dequeuer replicas |
-| Consensus stalls | < Quorum validators | Check validator count |
-| IPFS timeouts | Gateway overloaded | Use local IPFS node |
-
-## Security Considerations
-
-### P2P Security
-- Message signing with node private keys
-- Peer ID verification
-- Rate limiting per peer
-- Topic validation rules
-
-### Consensus Security
-- BFT with 2/3 majority requirement
-- Signature verification on votes
-- Epoch-based time windows
-- Slashing conditions (Phase 4)
-
-### Storage Security
-- Content addressing (IPFS CIDs)
-- Redundant storage providers
-- Retrieval verification
-- Proof of storage (Phase 4)
+### Future Storage Providers (Phase 4)
+- **EigenDA**: For Ethereum-aligned data availability
+- **Celestia**: For sovereign rollup deployments
+- **Arweave**: For permanent archival storage
 
 ---
 
-*This technical reference is maintained alongside the codebase. For the latest updates, see the repository.*
+*This technical reference reflects the current Phase 2-3 implementation of the DSV network. For latest updates, see the [repository](https://github.com/powerloom/snapshot-sequencer-validator).*
